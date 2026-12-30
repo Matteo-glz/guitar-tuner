@@ -29,7 +29,7 @@ select,.set button{background:var(--deep);padding:0 12px;font-size:16px}
 .stage{display:grid;gap:8px;align-items:center;justify-items:center}
 .meter{width:min(100%,520px);text-align:center}
 .meter svg{display:block;width:100%}
-#needle{transform-origin:200px 190px;transition:transform .12s linear}
+#needle{transform-origin:200px 190px;transition:transform .22s ease-out}
 #note{font-size:clamp(64px,17vw,104px);font-weight:700;line-height:1;margin-top:-6px}
 #note small{font-size:.3em;font-weight:500;color:var(--soft);margin-left:.3em}
 #msg{font-size:20px;min-height:1.4em}#num{color:var(--soft);min-height:1.4em;font-variant-numeric:tabular-nums}
@@ -66,11 +66,11 @@ select,.set button{background:var(--deep);padding:0 12px;font-size:16px}
 /*detect*/
 function detect(b,sr){
   let e=0;for(const v of b)e+=v*v;
-  if(Math.sqrt(e/b.length)<.0006)return 0;
+  if(Math.sqrt(e/b.length)<.0012)return 0;
   const lo=Math.floor(sr/700),hi=Math.min(Math.ceil(sr/55),b.length>>1),W=b.length-hi-1,d=new Float32Array(hi+1);
   let sum=0;d[0]=1;
   for(let t=1;t<=hi;t++){let s=0;for(let i=0;i<W;i++){const x=b[i]-b[i+t];s+=x*x}sum+=s;d[t]=sum?s*t/sum:1}
-  for(let t=lo;t<hi;t++)if(d[t]<.15){
+  for(let t=lo;t<hi;t++)if(d[t]<.12){
     while(t+1<hi&&d[t+1]<d[t])t++;
     const a=d[t-1],c=d[t+1],q=a+c-2*d[t];
     return sr/(t+(q?(a-c)/(2*q):0));
@@ -96,7 +96,7 @@ const t=k=>TX[S.l][k]??k;
 const say=k=>{msgKey=k;$('msg').textContent=t(k)};
 const sub=i=>S.l==='fr'?FR[T[S.t][i]%12]:'string '+(6-i);
 try{const o=JSON.parse(localStorage.getItem('tuner'));if(o&&T[o.t]&&o.a>=430&&o.a<=450)S={...S,...o};if(!TX[S.l])S.l='en'}catch{}
-let lock=-1,done=new Set,ctx,an,stream,buf,hist=[],hold=0,last=0,mute=0,timer,tone,cur=-1;
+let lock=-1,done=new Set,ctx,an,stream,buf,hist=[],hold=0,last=0,mute=0,avg=0,level=0,skip=0,wasGood=false,timer,tone,cur=-1;
 const hz=m=>S.a*2**((m-69)/12);
 $('ticks').innerHTML=[-50,-25,25,50].map(c=>`<path d="M200 14V26" transform="rotate(${c*1.5} 200 190)"/>`).join('');
 const P=[[58,187],[52,117],[48,47],[142,47],[138,117],[132,187]];
@@ -114,7 +114,7 @@ function reset(){done.clear();hist=[];hold=0;cur=-1;save();draw()}
 function show(f){
   const N=T[S.t],off=N.map(m=>1200*Math.log2(f/hz(m)));
   let i=lock;if(i<0)i=off.reduce((b,c,k)=>Math.abs(c)<Math.abs(off[b])?k:b,0);
-  const c=off[i],m=N[i],good=Math.abs(c)<=4;
+  const c=off[i],m=N[i],good=Math.abs(c)<=(wasGood&&i===cur?7:4);wasGood=good;
   $('needle').style.transform=`rotate(${Math.max(-50,Math.min(50,c))*1.5}deg)`;
   $('note').innerHTML=EN[m%12]+`<small>${sub(i)}</small>`;
   say(good?'ok':c<0?'low':'high');
@@ -129,11 +129,19 @@ function tick(){
   an.getFloatTimeDomainData(buf);
   let e=0;for(const v of buf)e+=v*v;
   $('lvl').firstChild.style.width=Math.max(0,Math.min(100,(10*Math.log10(e/buf.length+1e-9)+75)*1.8))+'%';
-  const f=detect(buf,ctx.sampleRate),now=performance.now();
+  const now=performance.now(),rms=Math.sqrt(e/buf.length);
+  /* juste apres l'attaque, une corde sonne trop haut : on attend un peu */
+  if(rms>level*1.8&&rms>.002)skip=now+150;
+  level=rms;if(now<skip)return;
+  const f=detect(buf,ctx.sampleRate);
   if(f){
     if(hist.length&&Math.abs(1200*Math.log2(f/hist.at(-1)))>80)hist=[];
-    hist.push(f);if(hist.length>5)hist.shift();last=now;
-    if(hist.length>2)show([...hist].sort((a,b)=>a-b)[hist.length>>1]);
+    hist.push(f);if(hist.length>9)hist.shift();last=now;
+    if(hist.length>3){
+      const m=[...hist].sort((a,b)=>a-b)[hist.length>>1];
+      avg=avg&&Math.abs(1200*Math.log2(m/avg))<60?avg*(m/avg)**.25:m;
+      show(avg);
+    }
   }else if(now-last>900){hist=[];hold=0;$('meter').classList.add('old')}
 }
 function audio(){ctx??=new (window.AudioContext||window.webkitAudioContext)();ctx.resume();return ctx}
